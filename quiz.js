@@ -253,6 +253,7 @@ const tag=(q,kind)=>{const a=q.slice(0,6);a[6]=kind;return a};
 const START_DAY=date=>Math.round((Date.parse(date)-Date.parse('2026-12-25'))/864e5);
 // 1日分：ことわざ・漢字・仲間はずれ・生活の問題を1問ずつ＋自動の6問
 function makeDay(date,level){
+  if(level==='muzukashii') return makeHard(date);
   const H=level==='shikkari',n=START_DAY(date),at=(a,i)=>a[((i%a.length)+a.length)%a.length];
   // 一覧は一巡するまで同じ問題を出さない（順番は固定でまぜる）
   R=rng(H?7:3);

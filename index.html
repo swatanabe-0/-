@@ -23,6 +23,9 @@ button{font:inherit;color:#000;cursor:pointer;touch-action:manipulation}
 .choice.ok{background:#ffd86b;border-width:6px}
 .choice.ng{color:#888;border-color:#aaa}
 .res{font-size:24px;min-height:36px}
+.answer{display:block;width:100%;min-height:68px;margin:10px 0;border:3px solid #000;border-radius:16px;background:#fff;color:#000;font:inherit;font-size:28px;text-align:center}
+.sub{margin:8px 4px;padding:10px 18px;border:2px solid #000;border-radius:30px;background:#fff;font-size:18px}
+.hint{font-size:19px;background:#fff0c2;border-radius:12px;padding:8px 12px;text-align:left}
 .big{display:block;width:100%;min-height:68px;border:0;border-radius:36px;background:#1f2a3a;color:#fff;font-size:28px}
 .done h1{font-size:34px;margin:24px 0 8px}
 .done p{font-size:22px}
@@ -32,7 +35,8 @@ button{font:inherit;color:#000;cursor:pointer;touch-action:manipulation}
 <body>
 <main id="app"></main>
 <script src="questions.js"></script>
-<script src="quiz.js?v=3"></script>
+<script src="quiz.js?v=4"></script>
+<script src="hard.js?v=4"></script>
 <script>
 /* ===== ここを変える ===== */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxU_7CFoqQt5M5FK8P3WzUwKQUoatjhps5lhanAZECnQA4lGhO2z6LavXlcMDtpCaqWLQ/exec';               // GASのウェブアプリのURL（空なら通知しない）
@@ -40,13 +44,15 @@ const PER_DAY=10;
 const USERS={                   // URLの末尾 ?who=a / ?who=b で切り替え
   a:{level:'shikkari'},
   b:{level:'futsuu'},
-  c:{level:'shikkari',test:true}   // テスト用：何度でも解ける・通知しない。?who=c&level=futsuu でレベル変更
+  c:{level:'shikkari',test:true},  // テスト用：何度でも解ける・通知しない。?who=c&level=futsuu でレベル変更
+  d:{level:'muzukashii'},
+  e:{level:'muzukashii'}
 };
 /* ======================== */
 
 const who=USERS[new URLSearchParams(location.search).get('who')]?new URLSearchParams(location.search).get('who'):'a';
 const test=!!USERS[who].test, asked=new URLSearchParams(location.search).get('level');
-const level=test&&['yasashii','futsuu','shikkari'].includes(asked)?asked:USERS[who].level;
+const level=test&&['yasashii','futsuu','shikkari','muzukashii'].includes(asked)?asked:USERS[who].level;
 const app=document.getElementById('app');
 const mem={};
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))??mem[k]}catch(e){return mem[k]}};
@@ -70,7 +76,8 @@ function start(){
   flush();
 }
 function question(){
-  const [ask,pic,right,a,b,memo,kind]=todays(state.date)[state.i];
+  const [ask,pic,right,a,b,memo,kind,hint]=todays(state.date)[state.i];
+  const typed=a===null;   // 難問は答えを入力する
   // 覚える問題は、先に一覧だけを見せる
   if(memo&&state.seen!==state.i){
     app.innerHTML=`<div class="top"><span>きょうの体操</span><span>${state.i+1} / ${PER_DAY} もん</span></div>
@@ -83,31 +90,54 @@ function question(){
   app.innerHTML=`<div class="top"><span>きょうの体操</span><span>${state.i+1} / ${PER_DAY} もん</span></div>
   <div class="gauge"><i style="width:${state.i/PER_DAY*100}%"></i></div>
   <div class="text">${ask}</div><div class="pic">${pic}</div>
-  ${ch.map(c=>`<button class="choice">${c}</button>`).join('')}
+  ${typed?`<form><input class="answer" autocomplete="off" autocapitalize="off" aria-label="答え" ${/^\d+$/.test(right)?'inputmode="numeric"':''} placeholder="答えを入力"><button class="big">こたえる</button></form>
+  <div><button type="button" class="sub" id="hintb">ヒント</button><button type="button" class="sub" id="give">答えを見る</button></div><div id="hint"></div>`:ch.map(c=>`<button class="choice">${c}</button>`).join('')}
   <div class="res" aria-live="polite"></div><div id="next"></div>`;
   const shown=Date.now();   // かかった秒数を測る
   const buttons=[...app.querySelectorAll('.choice')], res=app.querySelector('.res');
   const solved=()=>{
-    buttons[ch.indexOf(right)].classList.add('ok');res.textContent='せいかいです！';
-    buttons.forEach(x=>x.disabled=x.textContent!==right);
+    if(typed){
+      const input=app.querySelector('.answer');input.value=right.split('/')[0];input.disabled=true;
+      app.querySelectorAll('form .big,.sub').forEach(x=>x.remove());
+      res.textContent=state.gave?'答えはこれです':'せいかいです！';
+    }else{
+      buttons[ch.indexOf(right)].classList.add('ok');res.textContent='せいかいです！';
+      buttons.forEach(x=>x.disabled=x.textContent!==right);
+    }
     const next=document.createElement('button');next.className='big';
     next.textContent=state.i+1<PER_DAY?'つぎへ':'おわる';
     next.onclick=()=>{
       if(ymd()!==state.date) return start();
-      state.i++;delete state.seen;state.missed=false;state.solved=false;save(KEY,state);
+      state.i++;delete state.seen;delete state.gave;state.missed=false;state.solved=false;save(KEY,state);
       if(state.i<PER_DAY){question();scrollTo(0,0);return;}
       if(!test) save(QUEUE,[...(load(QUEUE)||[]),{who,date:state.date,level,score:state.first,total:PER_DAY,items:state.log||[]}]);
       done();flush();scrollTo(0,0);
     };
     app.querySelector('#next').replaceChildren(next);
   };
+  const finish=()=>{
+    (state.log||(state.log=[]))[state.i]={kind,ok:!state.missed,sec:Math.min(600,Math.round((Date.now()-shown)/1000))};
+    state.solved=true;if(!state.missed)state.first++;save(KEY,state);solved();
+    app.querySelector('#next').scrollIntoView({block:'nearest'});
+  };
+  if(typed){
+    // 全角・カタカナ・空白の違いは同じ答えとして扱う
+    const norm=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96));
+    app.querySelector('form').onsubmit=e=>{
+      e.preventDefault();const v=norm(app.querySelector('.answer').value);if(!v||state.solved)return;
+      if(right.split('/').map(norm).includes(v))finish();
+      else{state.missed=true;save(KEY,state);res.textContent='おしい！ もう一度どうぞ'}
+    };
+    app.querySelector('#hintb').onclick=()=>{state.missed=true;save(KEY,state);app.querySelector('#hint').innerHTML=`<div class="hint">${hint}</div>`};
+    app.querySelector('#give').onclick=e=>{
+      if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='もう一度押すと答えが出ます';return}
+      state.missed=true;state.gave=true;finish();
+    };
+  }
   buttons.forEach(x=>x.onclick=()=>{
     if(state.solved) return;
     if(x.textContent===right){
-      if(!state.missed) state.first++;
-      (state.log||(state.log=[]))[state.i]={kind,ok:!state.missed,sec:Math.min(600,Math.round((Date.now()-shown)/1000))};
-      state.solved=true;save(KEY,state);solved();
-      app.querySelector('#next').scrollIntoView({block:'nearest'});
+      finish();
     }else{
       state.missed=true;save(KEY,state);x.classList.add('ng');x.disabled=true;res.textContent='おしい！ もう一度どうぞ';
     }
