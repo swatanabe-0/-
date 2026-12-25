@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="のうトレ">
+<link rel="apple-touch-icon" href="icon.png">
+<title>きょうの あたまの体操</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fffaf0;color:#000;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Meiryo",sans-serif;font-weight:700;line-height:1.5}
+main{max-width:480px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 20px);text-align:center}
+.top{display:flex;justify-content:space-between;font-size:18px}
+.gauge{height:12px;background:#e6e0d0;border-radius:6px;margin:6px 0 14px}
+.gauge i{display:block;height:100%;background:#d93a2c;border-radius:6px}
+.text{font-size:24px;text-align:left}
+.pic{font-size:32px;min-height:190px;display:flex;justify-content:center;align-items:center;margin:8px 0}
+.pic svg{max-width:100%;height:auto}
+button{font:inherit;color:#000;cursor:pointer;touch-action:manipulation}
+.choice{display:block;width:100%;min-height:68px;margin:10px 0;border:3px solid #000;border-radius:36px;background:#fff;font-size:28px}
+.choice.ok{background:#ffd86b;border-width:6px}
+.choice.ng{color:#888;border-color:#aaa}
+.res{font-size:24px;min-height:36px}
+.big{display:block;width:100%;min-height:68px;border:0;border-radius:36px;background:#1f2a3a;color:#fff;font-size:28px}
+.done h1{font-size:34px;margin:24px 0 8px}
+.done p{font-size:22px}
+.mark{font-size:120px;color:#d93a2c;line-height:1.2}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script src="questions.js"></script>
+<script>
+/* ===== ここを変える ===== */
+const GAS_URL='https://script.google.com/macros/s/AKfycbxU_7CFoqQt5M5FK8P3WzUwKQUoatjhps5lhanAZECnQA4lGhO2z6LavXlcMDtpCaqWLQ/exec';               // GASのウェブアプリのURL（空なら通知しない）
+const START='2026-12-25';       // この日が1日目
+const PER_DAY=10;
+const USERS={                   // URLの末尾 ?who=a / ?who=b で切り替え
+  a:{level:'shikkari'},
+  b:{level:'futsuu'}
+};
+/* ======================== */
+
+const who=USERS[new URLSearchParams(location.search).get('who')]?new URLSearchParams(location.search).get('who'):'a';
+const level=USERS[who].level;
+const app=document.getElementById('app');
+const mem={};
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))??mem[k]}catch(e){return mem[k]}};
+const save=(k,v)=>{mem[k]=v;try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+
+const ymd=()=>{const d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-')};
+// 同じ日に似た問題が続かないよう、分野を1問ずつ順に並べる
+const pool=[0,1,2].flatMap(j=>LEVELS[level].map(p=>p[1][j]).filter(Boolean));
+function todays(date){
+  const n=Math.round((Date.parse(date)-Date.parse(START))/864e5);
+  return [...Array(PER_DAY)].map((_,i)=>pool[(((n*PER_DAY+i)%pool.length)+pool.length)%pool.length]);
+}
+
+const KEY='taiso-'+who, QUEUE='taiso-send-'+who;
+let state;
+function start(){
+  const date=ymd();
+  state=load(KEY);
+  if(!state||state.date!==date||state.level!==level) state={date,level,i:0,first:0,missed:false,solved:false};
+  state.i<PER_DAY?question():done();
+  flush();
+}
+function question(){
+  const [ask,pic,right,a,b]=todays(state.date)[state.i];
+  const ch=[a,b];ch.splice((state.i*2+Math.floor(state.i/3)+1)%3,0,right);
+  app.innerHTML=`<div class="top"><span>きょうの体操</span><span>${state.i+1} / ${PER_DAY} もん</span></div>
+  <div class="gauge"><i style="width:${state.i/PER_DAY*100}%"></i></div>
+  <div class="text">${ask}</div><div class="pic">${pic}</div>
+  ${ch.map(c=>`<button class="choice">${c}</button>`).join('')}
+  <div class="res" aria-live="polite"></div><div id="next"></div>`;
+  const buttons=[...app.querySelectorAll('.choice')], res=app.querySelector('.res');
+  const solved=()=>{
+    buttons[ch.indexOf(right)].classList.add('ok');res.textContent='せいかいです！';
+    buttons.forEach(x=>x.disabled=x.textContent!==right);
+    const next=document.createElement('button');next.className='big';
+    next.textContent=state.i+1<PER_DAY?'つぎへ':'おわる';
+    next.onclick=()=>{
+      if(ymd()!==state.date) return start();
+      state.i++;state.missed=false;state.solved=false;save(KEY,state);
+      if(state.i<PER_DAY){question();scrollTo(0,0);return;}
+      save(QUEUE,[...(load(QUEUE)||[]),{who,date:state.date,level,score:state.first,total:PER_DAY}]);
+      done();flush();scrollTo(0,0);
+    };
+    app.querySelector('#next').replaceChildren(next);
+  };
+  buttons.forEach(x=>x.onclick=()=>{
+    if(state.solved) return;
+    if(x.textContent===right){
+      if(!state.missed) state.first++;
+      state.solved=true;save(KEY,state);solved();
+      app.querySelector('#next').scrollIntoView({block:'nearest'});
+    }else{
+      state.missed=true;save(KEY,state);x.classList.add('ng');x.disabled=true;res.textContent='おしい！ もう一度どうぞ';
+    }
+  });
+  if(state.solved) solved();
+}
+function done(){
+  app.innerHTML=`<div class="done"><div class="mark">◎</div><h1>きょうは<br>おしまいです</h1>
+  <p>おつかれさまでした。<br>${PER_DAY}もんのうち ${state.first}もん、<br>一回で正解です！</p><p>また あした！</p><div id="send"></div></div>`;
+  status();
+}
+let sending=false, failed=false;
+function status(){
+  const el=document.getElementById('send');if(!el)return;
+  if(!GAS_URL){el.innerHTML='<p style="color:#777;font-size:16px">（お試し版：お知らせは送られません）</p>';return;}
+  if(!(load(QUEUE)||[]).length){el.innerHTML='<p>お知らせを送りました</p>';return;}
+  el.innerHTML=failed?'<p>お知らせを送れませんでした</p><button class="big">もう一度送る</button>':'<p>お知らせを送っています…</p>';
+  const b=el.querySelector('button');if(b)b.onclick=flush;
+}
+// 送れなかった分は、次に開いたときにも送り直す
+async function flush(){
+  if(!GAS_URL||sending)return;
+  sending=true;failed=false;status();
+  try{
+    let q;
+    while((q=load(QUEUE)||[]).length){
+      const r=await fetch(GAS_URL,{method:'POST',body:JSON.stringify(q[0])});
+      if(!(await r.json()).ok) throw new Error('send');
+      save(QUEUE,(load(QUEUE)||[]).slice(1));
+    }
+  }catch(e){failed=true}
+  sending=false;status();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state&&state.date!==ymd())start()});
+start();
+</script>
+</body>
+</html>
