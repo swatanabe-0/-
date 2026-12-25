@@ -32,31 +32,33 @@ button{font:inherit;color:#000;cursor:pointer;touch-action:manipulation}
 <body>
 <main id="app"></main>
 <script src="questions.js"></script>
+<script src="quiz.js?v=3"></script>
 <script>
 /* ===== ここを変える ===== */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxU_7CFoqQt5M5FK8P3WzUwKQUoatjhps5lhanAZECnQA4lGhO2z6LavXlcMDtpCaqWLQ/exec';               // GASのウェブアプリのURL（空なら通知しない）
-const START='2026-12-25';       // この日が1日目
 const PER_DAY=10;
 const USERS={                   // URLの末尾 ?who=a / ?who=b で切り替え
   a:{level:'shikkari'},
-  b:{level:'futsuu'}
+  b:{level:'futsuu'},
+  c:{level:'shikkari',test:true}   // テスト用：何度でも解ける・通知しない。?who=c&level=futsuu でレベル変更
 };
 /* ======================== */
 
 const who=USERS[new URLSearchParams(location.search).get('who')]?new URLSearchParams(location.search).get('who'):'a';
-const level=USERS[who].level;
+const test=!!USERS[who].test, asked=new URLSearchParams(location.search).get('level');
+const level=test&&['yasashii','futsuu','shikkari'].includes(asked)?asked:USERS[who].level;
 const app=document.getElementById('app');
 const mem={};
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))??mem[k]}catch(e){return mem[k]}};
 const save=(k,v)=>{mem[k]=v;try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 
 const ymd=()=>{const d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-')};
-// 同じ日に似た問題が続かないよう、分野を1問ずつ順に並べる
-const pool=[0,1,2].flatMap(j=>LEVELS[level].map(p=>p[1][j]).filter(Boolean));
-function todays(date){
-  const n=Math.round((Date.parse(date)-Date.parse(START))/864e5);
-  return [...Array(PER_DAY)].map((_,i)=>pool[(((n*PER_DAY+i)%pool.length)+pool.length)%pool.length]);
-}
+let cache={};
+// テスト用は「もう一度」を押すたびに、次の日の問題を先取りする
+const todays=date=>{
+  const run=test?load('taiso-run-'+who)||0:0, key=date+'+'+run;
+  return cache[key]||(cache[key]=makeDay(new Date(Date.parse(date)+run*864e5).toISOString().slice(0,10),level));
+};
 
 const KEY='taiso-'+who, QUEUE='taiso-send-'+who;
 let state;
@@ -68,13 +70,22 @@ function start(){
   flush();
 }
 function question(){
-  const [ask,pic,right,a,b]=todays(state.date)[state.i];
+  const [ask,pic,right,a,b,memo,kind]=todays(state.date)[state.i];
+  // 覚える問題は、先に一覧だけを見せる
+  if(memo&&state.seen!==state.i){
+    app.innerHTML=`<div class="top"><span>きょうの体操</span><span>${state.i+1} / ${PER_DAY} もん</span></div>
+    <div class="gauge"><i style="width:${state.i/PER_DAY*100}%"></i></div>
+    <div class="text">これを覚えてください</div><div class="pic">${memo}</div><button class="big">おぼえた</button>`;
+    app.querySelector('.big').onclick=()=>{state.seen=state.i;save(KEY,state);question();scrollTo(0,0)};
+    return;
+  }
   const ch=[a,b];ch.splice((state.i*2+Math.floor(state.i/3)+1)%3,0,right);
   app.innerHTML=`<div class="top"><span>きょうの体操</span><span>${state.i+1} / ${PER_DAY} もん</span></div>
   <div class="gauge"><i style="width:${state.i/PER_DAY*100}%"></i></div>
   <div class="text">${ask}</div><div class="pic">${pic}</div>
   ${ch.map(c=>`<button class="choice">${c}</button>`).join('')}
   <div class="res" aria-live="polite"></div><div id="next"></div>`;
+  const shown=Date.now();   // かかった秒数を測る
   const buttons=[...app.querySelectorAll('.choice')], res=app.querySelector('.res');
   const solved=()=>{
     buttons[ch.indexOf(right)].classList.add('ok');res.textContent='せいかいです！';
@@ -83,9 +94,9 @@ function question(){
     next.textContent=state.i+1<PER_DAY?'つぎへ':'おわる';
     next.onclick=()=>{
       if(ymd()!==state.date) return start();
-      state.i++;state.missed=false;state.solved=false;save(KEY,state);
+      state.i++;delete state.seen;state.missed=false;state.solved=false;save(KEY,state);
       if(state.i<PER_DAY){question();scrollTo(0,0);return;}
-      save(QUEUE,[...(load(QUEUE)||[]),{who,date:state.date,level,score:state.first,total:PER_DAY}]);
+      if(!test) save(QUEUE,[...(load(QUEUE)||[]),{who,date:state.date,level,score:state.first,total:PER_DAY,items:state.log||[]}]);
       done();flush();scrollTo(0,0);
     };
     app.querySelector('#next').replaceChildren(next);
@@ -94,6 +105,7 @@ function question(){
     if(state.solved) return;
     if(x.textContent===right){
       if(!state.missed) state.first++;
+      (state.log||(state.log=[]))[state.i]={kind,ok:!state.missed,sec:Math.min(600,Math.round((Date.now()-shown)/1000))};
       state.solved=true;save(KEY,state);solved();
       app.querySelector('#next').scrollIntoView({block:'nearest'});
     }else{
@@ -105,6 +117,11 @@ function question(){
 function done(){
   app.innerHTML=`<div class="done"><div class="mark">◎</div><h1>きょうは<br>おしまいです</h1>
   <p>おつかれさまでした。<br>${PER_DAY}もんのうち ${state.first}もん、<br>一回で正解です！</p><p>また あした！</p><div id="send"></div></div>`;
+  if(test){
+    document.getElementById('send').innerHTML='<p style="color:#777;font-size:16px">テスト用：お知らせは送りません</p><button class="big">次の10問を解く</button>';
+    app.querySelector('#send .big').onclick=()=>{save('taiso-run-'+who,(load('taiso-run-'+who)||0)+1);save(KEY,null);mem[KEY]=null;start();scrollTo(0,0)};
+    return;
+  }
   status();
 }
 let sending=false, failed=false;
@@ -117,7 +134,7 @@ function status(){
 }
 // 送れなかった分は、次に開いたときにも送り直す
 async function flush(){
-  if(!GAS_URL||sending)return;
+  if(test||!GAS_URL||sending)return;
   sending=true;failed=false;status();
   try{
     let q;
